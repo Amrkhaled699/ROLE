@@ -6835,5 +6835,97 @@ body.pl-edit [data-pl-hide]{opacity:.35}
 })();
 </script>
 <script>if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) { window.addEventListener('load', function () { navigator.serviceWorker.register('./sw.js').catch(function () {}); }); }</script>
+<style id="paytrack-ai-scanner-style">
+#pt-ai-open{position:fixed;right:22px;bottom:22px;z-index:9998;border:0;border-radius:999px;background:#1d4ed8;color:#fff;padding:14px 19px;font:700 15px system-ui;box-shadow:0 8px 28px #0f172a35;cursor:pointer}
+#pt-ai-modal{position:fixed;inset:0;z-index:9999;background:#0f172a99;display:none;align-items:center;justify-content:center;padding:16px;font-family:system-ui,Arial,sans-serif}
+#pt-ai-modal.open{display:flex}
+#pt-ai-panel{width:min(760px,100%);max-height:90vh;overflow:auto;background:#fff;color:#0f172a;border-radius:18px;padding:22px;box-shadow:0 24px 80px #0004}
+#pt-ai-panel input,#pt-ai-panel button{font:inherit}
+#pt-ai-result{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;color:#0f172a;padding:14px;border-radius:10px;max-height:42vh;overflow:auto;font:12px/1.5 ui-monospace,monospace}
+.pt-ai-action{border:0;border-radius:9px;padding:10px 15px;font-weight:700;cursor:pointer}
+.pt-ai-primary{background:#1d4ed8;color:white}.pt-ai-secondary{background:#e2e8f0;color:#0f172a}
+@media(max-width:600px){#pt-ai-open{right:14px;bottom:14px}#pt-ai-panel{padding:16px}}
+</style>
+<button id="pt-ai-open" type="button" aria-haspopup="dialog">✦ AI Document Scanner</button>
+<div id="pt-ai-modal" role="dialog" aria-modal="true" aria-labelledby="pt-ai-title">
+  <section id="pt-ai-panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <h2 id="pt-ai-title" style="font-size:21px;font-weight:800;margin:0">PayTrack AI Document Scanner</h2>
+      <button id="pt-ai-close" class="pt-ai-action pt-ai-secondary" type="button" aria-label="Close">✕</button>
+    </div>
+    <p style="color:#64748b;margin:9px 0 16px">Upload an attendance sheet, invoice, receipt, payroll document or employee document. Check the extracted information before using it.</p>
+    <label for="pt-ai-file" style="display:block;font-weight:700;margin-bottom:7px">Choose a document (PDF, JPG, PNG or WebP)</label>
+    <input id="pt-ai-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" style="display:block;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px">
+    <div id="pt-ai-status" role="status" style="margin:12px 0;color:#475569;font-size:14px">Ready to scan. Maximum file size: 5 MB.</div>
+    <div id="pt-ai-review" hidden>
+      <h3 style="font-weight:800;margin:15px 0 8px">Extracted information — review carefully</h3>
+      <pre id="pt-ai-result"></pre>
+      <p style="font-size:12px;color:#64748b">AI extraction can contain mistakes, especially with handwriting. Nothing is saved to payroll, attendance or bills automatically at this stage.</p>
+      <button id="pt-ai-copy" class="pt-ai-action pt-ai-secondary" type="button">Copy extracted data</button>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px">
+      <button id="pt-ai-cancel" class="pt-ai-action pt-ai-secondary" type="button">Close</button>
+      <button id="pt-ai-scan" class="pt-ai-action pt-ai-primary" type="button">Scan document</button>
+    </div>
+  </section>
+</div>
+<script id="paytrack-ai-scanner-script">
+(function(){
+  'use strict';
+  const API_URL='https://paytrack-gemini.amr-khaled-primary5-mfis.workers.dev/';
+  const modal=document.getElementById('pt-ai-modal');
+  const fileInput=document.getElementById('pt-ai-file');
+  const status=document.getElementById('pt-ai-status');
+  const review=document.getElementById('pt-ai-review');
+  const resultBox=document.getElementById('pt-ai-result');
+  const scanButton=document.getElementById('pt-ai-scan');
+  let latestExtracted=null;
+  function open(){modal.classList.add('open');}
+  function close(){modal.classList.remove('open');}
+  document.getElementById('pt-ai-open').addEventListener('click',open);
+  document.getElementById('pt-ai-close').addEventListener('click',close);
+  document.getElementById('pt-ai-cancel').addEventListener('click',close);
+  modal.addEventListener('click',e=>{if(e.target===modal)close();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
+  function setStatus(message,isError){status.textContent=message;status.style.color=isError?'#b91c1c':'#475569';}
+  function fileToBase64(file){
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>{const value=String(reader.result||'');const comma=value.indexOf(',');if(comma<0)return reject(new Error('Could not read the selected file.'));resolve(value.slice(comma+1));};
+      reader.onerror=()=>reject(new Error('Could not read the selected file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+  scanButton.addEventListener('click',async()=>{
+    const file=fileInput.files&&fileInput.files[0];
+    review.hidden=true;latestExtracted=null;
+    if(!file){setStatus('Please choose a document first.',true);return;}
+    if(file.size>5*1024*1024){setStatus('This file is larger than 5 MB. Please choose a smaller file.',true);return;}
+    if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(file.type)){setStatus('Unsupported file type. Choose a PDF, JPG, PNG or WebP file.',true);return;}
+    scanButton.disabled=true;scanButton.textContent='Scanning…';
+    setStatus('Uploading securely to your Gemini scanner…');
+    try{
+      const base64=await fileToBase64(file);
+      const response=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mimeType:file.type,base64})});
+      const payload=await response.json().catch(()=>({}));
+      if(!response.ok||!payload.success)throw new Error(payload.error||payload.details||('Scanner request failed ('+response.status+').'));
+      latestExtracted=payload.extracted;
+      resultBox.textContent=JSON.stringify(latestExtracted,null,2);
+      review.hidden=false;
+      setStatus('Scan complete. Review every field before using the information.');
+    }catch(error){
+      setStatus(error.message||'Unable to scan this document. Please try again.',true);
+    }finally{
+      scanButton.disabled=false;scanButton.textContent='Scan document';
+    }
+  });
+  document.getElementById('pt-ai-copy').addEventListener('click',async()=>{
+    if(!latestExtracted)return;
+    try{await navigator.clipboard.writeText(JSON.stringify(latestExtracted,null,2));setStatus('Extracted data copied.');}
+    catch(_){setStatus('Clipboard access was blocked. Select and copy the result manually.',true);}
+  });
+})();
+</script>
+
 </body>
 </html>
