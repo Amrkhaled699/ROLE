@@ -6909,8 +6909,16 @@ body.pl-edit [data-pl-hide]{opacity:.35}
       const response=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mimeType:file.type,base64})});
       const payload=await response.json().catch(()=>({}));
       if(!response.ok||!payload.success)throw new Error(payload.error||payload.details||('Scanner request failed ('+response.status+').'));
-      latestExtracted=payload.extracted;
-      resultBox.textContent=JSON.stringify(latestExtracted,null,2);
+      // Support the response field names used by different Worker versions.
+      latestExtracted=payload.extracted ?? payload.extractedData ?? payload.data ?? payload.result ?? payload.output ?? payload.text;
+      if(latestExtracted===undefined || latestExtracted===null || latestExtracted===''){
+        // Keep a successful response visible instead of showing an empty review panel.
+        latestExtracted=payload;
+      }
+      const formattedResult=typeof latestExtracted==='string'
+        ? latestExtracted
+        : JSON.stringify(latestExtracted,null,2);
+      resultBox.textContent=formattedResult || 'The scanner returned an empty result. Please try again.';
       review.hidden=false;
       setStatus('Scan complete. Review every field before using the information.');
     }catch(error){
